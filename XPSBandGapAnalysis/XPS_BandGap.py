@@ -4,23 +4,32 @@ import matplotlib.pyplot as plt                   # Plotting
 from scipy.signal import savgol_filter            # Smoothing data
 import os                                         # File handling 
 
+# =========================
+# Functions
+# =========================
+
 # Function to read XPS data from a csv file
 def read_xps_csv(filename):
 
     data = pd.read_csv(filename)
-
     BE = data["BE"].to_numpy()
-
     intensity = data["Intensity"].to_numpy()
 
     return BE, intensity
 
+# Function to read parameters from a csv file
+def read_parameters():
+
+    params = pd.read_csv(
+        "XPSBandGapAnalysis/260420data/parameters.csv"
+    )
+
+    return params
 
 # Function to extract sample ID from filename
 def get_sample_id(filename):
 
     basename = os.path.basename(filename)
-
     sample_id = int(
         basename.split("#")[1]
     )
@@ -31,19 +40,9 @@ def get_sample_id(filename):
 def find_peak(BE, intensity):
 
     peak_idx = np.argmax(intensity)
-
     peak_BE = BE[peak_idx]
 
     return peak_BE, peak_idx
-
-# Function to read parameters from a csv file
-def read_parameters():
-
-    params = pd.read_csv(
-        "XPSBandGapAnalysis/260420data/parameters.csv"
-    )
-
-    return params
 
 # Function to find the best edge segment for linear fitting
 def find_best_edge_segment(
@@ -83,39 +82,56 @@ def find_best_edge_segment(
         if score > best_score:
 
             best_score = score
-
             best_p = p
-
             best_rr = rr
 
     return best_score, best_p, best_rr
+
+# Function to calculate the onset energy from the baseline and edge fits
+def calculate_onset(
+    p_base,
+    p_edge
+):
+
+    a0 = p_base[0]
+    b0 = p_base[1]
+    a1 = p_edge[0]
+    b1 = p_edge[1]
+    E_onset = (b0 - b1) / (a1 - a0)
+    onset_intensity = a0 * E_onset + b0
+
+    return E_onset, onset_intensity
+
+
 
 
 # =========================
 # Main Program
 # =========================
 
+# Example usage with a single file - you can loop over multiple files as needed
 filename = "XPSBandGapAnalysis/260420data/#220#O1s.csv"
-
-
 sample_id = get_sample_id(filename)
-
 print("Sample ID =", sample_id)
-
 BE, intensity = read_xps_csv(filename)
 
-sample_id = 220
-plt.figure()
+# Smooth the intensity data to reduce noise
+# window length: 12    polynomial order: 3
+intensity_smooth = savgol_filter(intensity, 12, 3)
 
-intensity_smooth = savgol_filter(intensity, 15, 3)
-
+# Read parameters for this sample from the parameters.csv file
 params = read_parameters()
-
 row = params[params["Sample"] == sample_id].iloc[0]
 
 edge_min = row["EdgeMin"]
 edge_max = row["EdgeMax"]
+base_min = row["BaseMin"]
+base_max = row["BaseMax"]
 
+seg_len = int(row["SegLen"])
+
+
+# Create masks to select the edge and baseline regions
 edge_mask = (
     (BE >= edge_min) &
     (BE <= edge_max)
@@ -123,60 +139,53 @@ edge_mask = (
 
 idx_edge = np.where(edge_mask)[0]
 
-print("Edge points =", len(idx_edge))
-
-
-base_min = row["BaseMin"]
-base_max = row["BaseMax"]
-
 base_mask = (
     (BE >= base_min) &
     (BE <= base_max)
 )
 
-print("Base points =", np.sum(base_mask))
-
+# Fit a line to the baseline region
 p_base = np.polyfit(
     BE[base_mask],
     intensity_smooth[base_mask],
     1
 )
 
-print("Baseline Fit =", p_base)
 a0 = p_base[0]
 b0 = p_base[1]
 
-seg_len = int(row["SegLen"])
-
-print("Edge Window =", [edge_min, edge_max])
-
-print("Base Window =", [base_min, base_max])
-
-print("Segment Length =", seg_len)
-
+# Find the best edge segment for linear fitting
 best_score, best_p, best_rr = find_best_edge_segment(
     BE,
     intensity_smooth,
     idx_edge,
     seg_len
 )
-print("Function Best Score =", best_score)
-print("Function Best RR Length =", len(best_rr))
-
-
-
 a1 = best_p[0]
 b1 = best_p[1]
 
-E_onset = (b0 - b1) / (a1 - a0)
-
-print(f"Onset Energy = {E_onset:.3f} eV")
-
+E_onset, onset_intensity = calculate_onset(
+    p_base,
+    best_p
+)
 
 peak_BE, peak_idx = find_peak(BE, intensity_smooth)
+Eg = E_onset - peak_BE
 
+print(f"Function Onset = {E_onset:.1f}")
+print(f"Function Intensity = {onset_intensity:.0f}")
 print(f"Peak Position = {peak_BE:.1f} eV")
+print(f"Bandgap Eg = {Eg:.1f} eV")
 
+
+
+# -------------------------
+# Figure 1: Full spectrum
+# -------------------------
+plt.figure()
+plt.title(
+    f"Sample {sample_id} - Full Spectrum"
+)
 
 plt.plot(BE, intensity, label="Raw")
 
@@ -221,9 +230,6 @@ plt.plot(
     label="Best Edge Fit"
 )
 
-onset_intensity = a0 * E_onset + b0
-
-
 
 plt.plot(
     E_onset,
@@ -232,14 +238,23 @@ plt.plot(
     label="Onset"
 )
 
-Eg = E_onset - peak_BE
 
-print(f"Bandgap Eg = {Eg:.3f} eV")
+
+
 
 
 plt.gca().invert_xaxis()
 
+# -------------------------
+# Figure 2: Onset zoom view
+# -------------------------
 plt.figure()
+
+
+
+plt.title(
+    f"Sample {sample_id} - Onset Zoom"
+)
 
 zoom_mask = (
     (BE >= E_onset - 3) &
