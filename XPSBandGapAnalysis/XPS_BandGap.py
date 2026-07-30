@@ -110,7 +110,7 @@ def calculate_onset(
 # =========================
 
 # Example usage with a single file - you can loop over multiple files as needed
-filename = "XPSBandGapAnalysis/260420data/#220#O1s.csv"
+filename = "XPSBandGapAnalysis/260708data/#262#O1s.csv"
 sample_id = get_sample_id(filename)
 print("Sample ID =", sample_id)
 BE, intensity = read_xps_csv(filename)
